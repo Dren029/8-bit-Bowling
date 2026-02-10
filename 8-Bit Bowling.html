@@ -1,0 +1,1073 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>8-Bit Bowling</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex; justify-content: center; align-items: center;
+    height: 100vh; font-family: monospace;
+    overflow: hidden;
+  }
+  canvas { 
+    border: 4px solid #e94560;
+    image-rendering: pixelated;
+    cursor: crosshair;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="640"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// ── 8-bit Color Palette ──
+const COL = {
+  bg:       '#1a1a2e',
+  lane:     '#d4a574',
+  laneEdge: '#8b6914',
+  gutter:   '#3a3a3a',
+  gutterIn: '#2a2a2a',
+  arrow:    '#e94560',
+  pin:      '#ffffff',
+  pinShade: '#cccccc',
+  pinSpot:  '#ff6b6b',
+  ball:     '#16213e',
+  ballHi:   '#2a4a7f',
+  ui:       '#e94560',
+  uiText:   '#ffffff',
+  score:    '#0f3460',
+  strike:   '#ffd700',
+  spare:    '#00ff88',
+  foul:     '#ff0000',
+  wood:     '#c4956a',
+  woodD:    '#a07850',
+};
+
+// ── Sound Effects (Web Audio) ──
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  const t = audioCtx.currentTime;
+  switch(type) {
+    case 'roll':
+      osc.type = 'triangle'; osc.frequency.setValueAtTime(80, t);
+      osc.frequency.linearRampToValueAtTime(60, t+0.5);
+      gain.gain.setValueAtTime(0.15, t);
+      gain.gain.linearRampToValueAtTime(0, t+0.8);
+      osc.start(t); osc.stop(t+0.8); break;
+    case 'hit':
+      osc.type = 'square'; osc.frequency.setValueAtTime(300, t);
+      osc.frequency.linearRampToValueAtTime(80, t+0.15);
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.linearRampToValueAtTime(0, t+0.2);
+      osc.start(t); osc.stop(t+0.2); break;
+    case 'strike':
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(523, t);
+      osc.frequency.setValueAtTime(659, t+0.1);
+      osc.frequency.setValueAtTime(784, t+0.2);
+      osc.frequency.setValueAtTime(1047, t+0.3);
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.linearRampToValueAtTime(0, t+0.5);
+      osc.start(t); osc.stop(t+0.5); break;
+    case 'spare':
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(440, t);
+      osc.frequency.setValueAtTime(660, t+0.15);
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.linearRampToValueAtTime(0, t+0.35);
+      osc.start(t); osc.stop(t+0.35); break;
+    case 'gutter':
+      osc.type = 'sawtooth'; osc.frequency.setValueAtTime(200, t);
+      osc.frequency.linearRampToValueAtTime(50, t+0.4);
+      gain.gain.setValueAtTime(0.12, t);
+      gain.gain.linearRampToValueAtTime(0, t+0.4);
+      osc.start(t); osc.stop(t+0.4); break;
+    case 'cheer':
+      // Create crowd cheer/applause effect with layered noise
+      const duration = 2.0;
+      
+      // Create multiple clap layers for realistic applause
+      for (let layer = 0; layer < 25; layer++) {
+        const clapStart = t + Math.random() * 0.3; // Stagger start times
+        const clapDuration = 0.04 + Math.random() * 0.02;
+        const clapInterval = 0.12 + Math.random() * 0.08;
+        const numClaps = 8 + Math.floor(Math.random() * 7);
+        
+        for (let c = 0; c < numClaps; c++) {
+          const clapTime = clapStart + c * clapInterval;
+          if (clapTime > t + duration) break;
+          
+          // Create short burst of noise for each clap
+          const clapBufferSize = audioCtx.sampleRate * clapDuration;
+          const clapBuffer = audioCtx.createBuffer(1, clapBufferSize, audioCtx.sampleRate);
+          const clapData = clapBuffer.getChannelData(0);
+          
+          for (let i = 0; i < clapBufferSize; i++) {
+            // Envelope the noise burst
+            const envelope = Math.sin((i / clapBufferSize) * Math.PI);
+            clapData[i] = (Math.random() * 2 - 1) * envelope;
+          }
+          
+          const clapSource = audioCtx.createBufferSource();
+          clapSource.buffer = clapBuffer;
+          
+          // Band-pass filter to make it sound like a hand clap
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(1200 + Math.random() * 800, clapTime);
+          filter.Q.setValueAtTime(2, clapTime);
+          
+          const clapGain = audioCtx.createGain();
+          const volume = 0.03 + Math.random() * 0.02;
+          clapGain.gain.setValueAtTime(volume, clapTime);
+          clapGain.gain.linearRampToValueAtTime(0, clapTime + clapDuration);
+          
+          clapSource.connect(filter);
+          filter.connect(clapGain);
+          clapGain.connect(audioCtx.destination);
+          
+          clapSource.start(clapTime);
+          clapSource.stop(clapTime + clapDuration);
+        }
+      }
+      
+      // Add some tonal "woo" cheering sounds
+      for (let i = 0; i < 5; i++) {
+        const cheerOsc = audioCtx.createOscillator();
+        const cheerGain = audioCtx.createGain();
+        cheerOsc.connect(cheerGain);
+        cheerGain.connect(audioCtx.destination);
+        cheerOsc.type = 'sine';
+        const startFreq = 350 + Math.random() * 250;
+        const endFreq = startFreq + 100 + Math.random() * 200;
+        const offset = Math.random() * 0.4;
+        cheerOsc.frequency.setValueAtTime(startFreq, t+offset);
+        cheerOsc.frequency.linearRampToValueAtTime(endFreq, t+offset+0.35);
+        cheerGain.gain.setValueAtTime(0, t+offset);
+        cheerGain.gain.linearRampToValueAtTime(0.06, t+offset+0.08);
+        cheerGain.gain.linearRampToValueAtTime(0, t+offset+0.45);
+        cheerOsc.start(t+offset);
+        cheerOsc.stop(t+offset+0.45);
+      }
+      return; // Don't use the default osc
+  }
+}
+
+// ── Background Music ──
+let musicPlaying = false;
+let musicGainNode;
+
+function playBackgroundMusic() {
+  if (musicPlaying) return;
+  musicPlaying = true;
+  
+  // Create master gain for music
+  musicGainNode = audioCtx.createGain();
+  musicGainNode.gain.value = 0.12;
+  musicGainNode.connect(audioCtx.destination);
+  
+  // 8-bit bowling alley melody (repeating pattern)
+  const melodyNotes = [
+    // Measures 1-2: Upbeat intro
+    {freq: 523.25, start: 0, dur: 0.3},    // C5
+    {freq: 659.25, start: 0.35, dur: 0.3}, // E5
+    {freq: 783.99, start: 0.7, dur: 0.3},  // G5
+    {freq: 659.25, start: 1.05, dur: 0.3}, // E5
+    {freq: 698.46, start: 1.4, dur: 0.6},  // F5
+    
+    // Measures 3-4
+    {freq: 587.33, start: 2.1, dur: 0.3},  // D5
+    {freq: 659.25, start: 2.45, dur: 0.3}, // E5
+    {freq: 523.25, start: 2.8, dur: 0.6},  // C5
+    {freq: 493.88, start: 3.5, dur: 0.4},  // B4
+    
+    // Measures 5-6: Variation
+    {freq: 523.25, start: 4.2, dur: 0.3},  // C5
+    {freq: 659.25, start: 4.55, dur: 0.3}, // E5
+    {freq: 783.99, start: 4.9, dur: 0.3},  // G5
+    {freq: 880.00, start: 5.25, dur: 0.5}, // A5
+    {freq: 783.99, start: 5.85, dur: 0.5}, // G5
+    
+    // Measures 7-8: Resolution
+    {freq: 659.25, start: 6.5, dur: 0.4},  // E5
+    {freq: 587.33, start: 7.0, dur: 0.4},  // D5
+    {freq: 523.25, start: 7.5, dur: 0.9},  // C5 (longer)
+  ];
+  
+  // Bass line (lower octave)
+  const bassNotes = [
+    {freq: 261.63, start: 0, dur: 0.8},     // C4
+    {freq: 329.63, start: 1.4, dur: 0.8},   // E4
+    {freq: 293.66, start: 2.1, dur: 0.8},   // D4
+    {freq: 246.94, start: 2.8, dur: 0.8},   // B3
+    {freq: 261.63, start: 4.2, dur: 0.8},   // C4
+    {freq: 220.00, start: 5.25, dur: 0.8},  // A3
+    {freq: 329.63, start: 6.5, dur: 0.6},   // E4
+    {freq: 293.66, start: 7.2, dur: 0.6},   // D4
+  ];
+  
+  const loopDuration = 8.4; // Total loop length in seconds
+  
+  function scheduleMusic(startTime) {
+    // Schedule melody
+    melodyNotes.forEach(note => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = note.freq;
+      
+      const noteStart = startTime + note.start;
+      gain.gain.setValueAtTime(0, noteStart);
+      gain.gain.linearRampToValueAtTime(0.15, noteStart + 0.01);
+      gain.gain.setValueAtTime(0.15, noteStart + note.dur * 0.7);
+      gain.gain.linearRampToValueAtTime(0, noteStart + note.dur);
+      
+      osc.connect(gain);
+      gain.connect(musicGainNode);
+      osc.start(noteStart);
+      osc.stop(noteStart + note.dur);
+    });
+    
+    // Schedule bass
+    bassNotes.forEach(note => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = note.freq;
+      
+      const noteStart = startTime + note.start;
+      gain.gain.setValueAtTime(0, noteStart);
+      gain.gain.linearRampToValueAtTime(0.2, noteStart + 0.01);
+      gain.gain.setValueAtTime(0.2, noteStart + note.dur * 0.6);
+      gain.gain.linearRampToValueAtTime(0, noteStart + note.dur);
+      
+      osc.connect(gain);
+      gain.connect(musicGainNode);
+      osc.start(noteStart);
+      osc.stop(noteStart + note.dur);
+    });
+    
+    // Schedule next loop
+    if (musicPlaying) {
+      setTimeout(() => {
+        if (musicPlaying) scheduleMusic(audioCtx.currentTime + 0.1);
+      }, (loopDuration - 0.5) * 1000);
+    }
+  }
+  
+  scheduleMusic(audioCtx.currentTime + 0.1);
+}
+
+// ── Pin Setup (triangle formation) ──
+const PIN_ROWS = [
+  [-3,-1, 1, 3], // row 0: pins 1,2,3,4 (back row)
+  [-2, 0, 2],    // row 1: pins 5,6,7
+  [-1, 1],       // row 2: pins 8,9
+  [0]            // row 3: pin 10 (head pin, closest to ball)
+];
+const PIN_AREA_TOP = 80;
+const PIN_SPACING_X = 16;
+const PIN_SPACING_Y = 24;
+const LANE_LEFT = 140;
+const LANE_RIGHT = 340;
+const LANE_CENTER = (LANE_LEFT + LANE_RIGHT) / 2;
+
+function createPins() {
+  const pins = [];
+  let id = 1;
+  for (let r = 0; r < PIN_ROWS.length; r++) {
+    for (let c = 0; c < PIN_ROWS[r].length; c++) {
+      pins.push({
+        id: id++,
+        x: LANE_CENTER + PIN_ROWS[r][c] * PIN_SPACING_X,
+        y: PIN_AREA_TOP + r * PIN_SPACING_Y,
+        standing: true,
+        fallAngle: 0,
+        fallDir: 0,
+        vx: 0, vy: 0,
+        radius: 7,
+      });
+    }
+  }
+  return pins;
+}
+
+// ── Game State ──
+const STATE = {
+  AIMING: 0, POWER: 1, ROLLING: 2, RESULT: 3, GAME_OVER: 4
+};
+
+let pins = createPins();
+let ball = { x: LANE_CENTER, y: 560, vx: 0, vy: 0, radius: 10, active: false, spin: 0 };
+let aimAngle = 0;       // -1 to 1 (left to right)
+let aimDir = 1;
+let power = 0;          // 0 to 1
+let powerDir = 1;
+let spinAmount = 0;     // curve spin
+let state = STATE.AIMING;
+let frame = 0;
+let resultTimer = 0;
+let message = '';
+let messageTimer = 0;
+let settleTimer = 0;
+
+// Scoring
+let currentFrame = 0;
+let currentBall = 0; // 0 = first ball, 1 = second
+let frames = [];
+let totalScore = 0;
+
+function initScoring() {
+  frames = [];
+  for (let i = 0; i < 10; i++) {
+    frames.push({ rolls: [], score: null, display: '', done: false });
+  }
+  currentFrame = 0;
+  currentBall = 0;
+  totalScore = 0;
+}
+initScoring();
+
+// ── Input ──
+let mouseX = LANE_CENTER, mouseY = 400;
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = W / rect.width;
+  const scaleY = H / rect.height;
+  mouseX = (e.clientX - rect.left) * scaleX;
+  mouseY = (e.clientY - rect.top) * scaleY;
+});
+
+canvas.addEventListener('click', () => {
+  audioCtx.resume();
+  playBackgroundMusic();
+  if (state === STATE.AIMING) {
+    // Lock aim, move to power
+    state = STATE.POWER;
+    power = 0;
+    powerDir = 1;
+  } else if (state === STATE.POWER) {
+    // Lock power, launch ball
+    launchBall();
+  } else if (state === STATE.RESULT) {
+    advanceFrame();
+  } else if (state === STATE.GAME_OVER) {
+    // Restart
+    resetGame();
+  }
+});
+
+// ── Ball Position ──
+let ballStartX = LANE_CENTER;
+canvas.addEventListener('mousemove', e => {
+  if (state === STATE.AIMING || state === STATE.POWER) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const mx = (e.clientX - rect.left) * scaleX;
+    ballStartX = Math.max(LANE_LEFT + 20, Math.min(LANE_RIGHT - 20, mx));
+  }
+});
+
+function launchBall() {
+  state = STATE.ROLLING;
+  settleTimer = 0;
+  const speed = 4 + power * 10;
+  // Aim toward mouse position relative to ball
+  const aimX = (mouseX - ballStartX) * 0.015;
+  ball.x = ballStartX;
+  ball.y = 560;
+  ball.vx = aimX * speed * 0.3;
+  ball.vy = -speed;
+  ball.spin = aimX * 0.5;
+  ball.active = true;
+  playSound('roll');
+}
+
+// ── Physics ──
+function updateBall() {
+  if (!ball.active) return;
+
+  // Curve effect
+  ball.vx += ball.spin * 0.02;
+
+  ball.x += ball.vx;
+  ball.y += ball.vy;
+
+  // Slow down slightly
+  ball.vy *= 0.998;
+
+  // Gutter detection
+  if (ball.x < LANE_LEFT + 12 || ball.x > LANE_RIGHT - 12) {
+    ball.vx *= 0.9;
+    ball.vy *= 0.95;
+    if (ball.y < 400 && ball.active) {
+      // In gutter
+      if (ball.x < LANE_LEFT + 12) ball.vx = -Math.abs(ball.vx) - 0.5;
+      else ball.vx = Math.abs(ball.vx) + 0.5;
+    }
+  }
+
+  // Pin collision
+  for (const pin of pins) {
+    if (!pin.standing) continue;
+    const dx = ball.x - pin.x;
+    const dy = ball.y - pin.y;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    if (dist < ball.radius + pin.radius) {
+      pin.standing = false;
+      pin.fallDir = Math.atan2(dy, dx) + Math.PI;
+      pin.vx = -dx / dist * 4 + ball.vx * 0.6;
+      pin.vy = -dy / dist * 4 + ball.vy * 0.4;
+      ball.vx *= 0.85;
+      ball.vy *= 0.92;
+      playSound('hit');
+    }
+  }
+
+  // Ball out of bounds - deactivate but let pins settle
+  if (ball.y < -20 || ball.y > H + 20 || ball.x < 0 || ball.x > W) {
+    ball.active = false;
+  }
+  if (ball.y < PIN_AREA_TOP - 40 && ball.active) {
+    ball.active = false;
+  }
+}
+
+function updatePins() {
+  // Update fallen pins
+  for (const pin of pins) {
+    if (pin.standing) continue;
+    pin.fallAngle += 0.15;
+    pin.x += pin.vx;
+    pin.y += pin.vy;
+    pin.vx *= 0.92;
+    pin.vy *= 0.92;
+  }
+
+  // Pin-to-pin collisions (continuous)
+  for (let i = 0; i < pins.length; i++) {
+    const pin1 = pins[i];
+    
+    // Only moving pins can knock others
+    if (pin1.standing) continue;
+    const speed1 = Math.sqrt(pin1.vx * pin1.vx + pin1.vy * pin1.vy);
+    if (speed1 < 0.3) continue; // Too slow to knock anything
+    
+    for (let j = 0; j < pins.length; j++) {
+      if (i === j) continue;
+      const pin2 = pins[j];
+      
+      const dx = pin2.x - pin1.x;
+      const dy = pin2.y - pin1.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      
+      // Collision detected
+      if (dist < pin1.radius * 2.2 && dist > 0) {
+        if (pin2.standing) {
+          // Knock down standing pin
+          pin2.standing = false;
+          pin2.fallDir = Math.atan2(dy, dx);
+          pin2.vx = (dx / dist) * speed1 * 0.7;
+          pin2.vy = (dy / dist) * speed1 * 0.7;
+          
+          // Momentum transfer (moving pin slows down)
+          pin1.vx *= 0.6;
+          pin1.vy *= 0.6;
+          
+          playSound('hit');
+        } else {
+          // Both pins fallen - elastic collision
+          const nx = dx / dist;
+          const ny = dy / dist;
+          
+          const relVx = pin1.vx - pin2.vx;
+          const relVy = pin1.vy - pin2.vy;
+          const velAlongNormal = relVx * nx + relVy * ny;
+          
+          if (velAlongNormal > 0) {
+            const impulse = velAlongNormal * 0.8;
+            pin1.vx -= impulse * nx;
+            pin1.vy -= impulse * ny;
+            pin2.vx += impulse * nx;
+            pin2.vy += impulse * ny;
+          }
+        }
+      }
+    }
+  }
+}
+
+function endRoll() {
+  ball.active = false;
+  const knocked = pins.filter(p => !p.standing).length;
+  const prevKnocked = currentBall === 1 ? frames[currentFrame].rolls[0] : 0;
+  const thisRoll = knocked - prevKnocked;
+
+  frames[currentFrame].rolls.push(thisRoll);
+
+  // Check for strike/spare
+  if (currentBall === 0 && thisRoll === 10) {
+    message = 'STRIKE!';
+    messageTimer = 90;
+    playSound('strike');
+    setTimeout(() => playSound('cheer'), 200);
+  } else if (currentBall === 1 && knocked === 10) {
+    message = 'SPARE!';
+    messageTimer = 90;
+    playSound('spare');
+    setTimeout(() => playSound('cheer'), 200);
+  } else if (thisRoll === 0 && currentBall === 0) {
+    message = 'GUTTER BALL!';
+    messageTimer = 70;
+    playSound('gutter');
+  }
+
+  resultTimer = 60;
+  state = STATE.RESULT;
+  calculateScores();
+}
+
+function advanceFrame() {
+  if (currentFrame >= 10) return;
+
+  const f = frames[currentFrame];
+  const is10th = (currentFrame === 9);
+
+  if (is10th) {
+    // 10th frame special rules
+    if (f.rolls.length < 2) {
+      // Second ball in 10th
+      currentBall = 1;
+      if (f.rolls[0] === 10) {
+        // Strike on first - reset pins
+        pins = createPins();
+      }
+      state = STATE.AIMING;
+      ball.active = false;
+      return;
+    }
+    if (f.rolls.length === 2) {
+      const first = f.rolls[0], second = f.rolls[1];
+      if (first === 10 || first + second >= 10) {
+        // Bonus ball
+        currentBall = 2;
+        if (first === 10 && second === 10) {
+          pins = createPins();
+        } else if (first === 10) {
+          // If second wasn't a strike, leave remaining
+          if (second !== 10) {
+            // pins already have second-ball state
+          } else {
+            pins = createPins();
+          }
+        } else {
+          // Spare - reset pins
+          pins = createPins();
+        }
+        state = STATE.AIMING;
+        ball.active = false;
+        return;
+      }
+    }
+    // 10th frame done
+    f.done = true;
+    calculateScores();
+    state = STATE.GAME_OVER;
+    message = 'GAME OVER! Score: ' + totalScore;
+    messageTimer = 9999;
+    return;
+  }
+
+  if (currentBall === 0 && f.rolls[0] === 10) {
+    // Strike - move to next frame
+    f.done = true;
+    currentFrame++;
+    currentBall = 0;
+    pins = createPins();
+    state = STATE.AIMING;
+  } else if (currentBall === 0) {
+    // Second ball
+    currentBall = 1;
+    state = STATE.AIMING;
+    ball.active = false;
+  } else {
+    // Frame done
+    f.done = true;
+    currentFrame++;
+    currentBall = 0;
+    pins = createPins();
+    state = STATE.AIMING;
+  }
+
+  if (currentFrame >= 10) {
+    state = STATE.GAME_OVER;
+    message = 'GAME OVER! Score: ' + totalScore;
+    messageTimer = 9999;
+  }
+
+  ball.active = false;
+}
+
+function calculateScores() {
+  totalScore = 0;
+  // Flatten all rolls
+  const allRolls = [];
+  for (const f of frames) {
+    for (const r of f.rolls) allRolls.push(r);
+  }
+
+  let ri = 0;
+  for (let fi = 0; fi < 10; fi++) {
+    const f = frames[fi];
+    if (f.rolls.length === 0) break;
+
+    if (fi === 9) {
+      // 10th frame: just sum all rolls
+      let sum = 0;
+      for (const r of f.rolls) sum += r;
+      f.score = totalScore + sum;
+      totalScore = f.score;
+      break;
+    }
+
+    if (f.rolls[0] === 10) {
+      // Strike
+      const bonus1 = allRolls[ri+1] !== undefined ? allRolls[ri+1] : 0;
+      const bonus2 = allRolls[ri+2] !== undefined ? allRolls[ri+2] : 0;
+      if (allRolls[ri+1] !== undefined && allRolls[ri+2] !== undefined) {
+        f.score = totalScore + 10 + bonus1 + bonus2;
+        totalScore = f.score;
+      }
+      ri += 1;
+    } else if (f.rolls.length >= 2 && f.rolls[0] + f.rolls[1] === 10) {
+      // Spare
+      const bonus = allRolls[ri+2] !== undefined ? allRolls[ri+2] : 0;
+      if (allRolls[ri+2] !== undefined) {
+        f.score = totalScore + 10 + bonus;
+        totalScore = f.score;
+      }
+      ri += 2;
+    } else if (f.rolls.length >= 2) {
+      f.score = totalScore + f.rolls[0] + f.rolls[1];
+      totalScore = f.score;
+      ri += 2;
+    } else {
+      ri += f.rolls.length;
+    }
+  }
+}
+
+function resetGame() {
+  pins = createPins();
+  ball = { x: LANE_CENTER, y: 560, vx: 0, vy: 0, radius: 10, active: false, spin: 0 };
+  state = STATE.AIMING;
+  initScoring();
+  message = '';
+  messageTimer = 0;
+  settleTimer = 0;
+}
+
+// ── Drawing ──
+function drawLane() {
+  // Background
+  ctx.fillStyle = COL.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Gutters
+  ctx.fillStyle = COL.gutter;
+  ctx.fillRect(LANE_LEFT - 18, 0, 18, H);
+  ctx.fillRect(LANE_RIGHT, 0, 18, H);
+  ctx.fillStyle = COL.gutterIn;
+  ctx.fillRect(LANE_LEFT - 14, 0, 10, H);
+  ctx.fillRect(LANE_RIGHT + 4, 0, 10, H);
+
+  // Lane surface
+  ctx.fillStyle = COL.lane;
+  ctx.fillRect(LANE_LEFT, 0, LANE_RIGHT - LANE_LEFT, H);
+
+  // Wood plank lines
+  ctx.strokeStyle = COL.woodD;
+  ctx.lineWidth = 1;
+  for (let x = LANE_LEFT; x < LANE_RIGHT; x += 20) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.globalAlpha = 0.3;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Lane arrows (approach markers)
+  const arrowY = 420;
+  ctx.fillStyle = COL.arrow;
+  const arrowPositions = [-40, -20, 0, 20, 40];
+  for (const ax of arrowPositions) {
+    const px = LANE_CENTER + ax;
+    ctx.beginPath();
+    ctx.moveTo(px, arrowY);
+    ctx.lineTo(px - 5, arrowY + 14);
+    ctx.lineTo(px + 5, arrowY + 14);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Dots (approach dots)
+  const dotY = 500;
+  ctx.fillStyle = '#555';
+  for (const ax of [-40, -20, 0, 20, 40]) {
+    ctx.beginPath();
+    ctx.arc(LANE_CENTER + ax, dotY, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Foul line
+  ctx.fillStyle = '#222';
+  ctx.fillRect(LANE_LEFT, 350, LANE_RIGHT - LANE_LEFT, 3);
+
+  // Lane edges
+  ctx.fillStyle = COL.laneEdge;
+  ctx.fillRect(LANE_LEFT, 0, 3, H);
+  ctx.fillRect(LANE_RIGHT - 3, 0, 3, H);
+
+  // Pin deck area
+  ctx.fillStyle = COL.woodD;
+  ctx.fillRect(LANE_LEFT, 50, LANE_RIGHT - LANE_LEFT, 4);
+}
+
+function drawPin(pin) {
+  ctx.save();
+  ctx.translate(pin.x, pin.y);
+
+  if (!pin.standing) {
+    ctx.rotate(pin.fallAngle);
+    ctx.globalAlpha = Math.max(0, 1 - pin.fallAngle / 3);
+  }
+
+  // Pin body (8-bit style)
+  // Neck
+  ctx.fillStyle = COL.pin;
+  ctx.fillRect(-2, -8, 4, 4);
+  // Head
+  ctx.fillStyle = COL.pin;
+  ctx.beginPath();
+  ctx.arc(0, -10, 4, 0, Math.PI * 2);
+  ctx.fill();
+  // Body
+  ctx.fillRect(-4, -4, 8, 8);
+  ctx.fillRect(-5, 0, 10, 4);
+  // Base
+  ctx.fillRect(-4, 4, 8, 3);
+
+  // Red stripe
+  ctx.fillStyle = COL.pinSpot;
+  ctx.fillRect(-3, -4, 6, 2);
+
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+function drawBall() {
+  if (state === STATE.AIMING || state === STATE.POWER) {
+    // Show ball at starting position
+    ctx.fillStyle = COL.ball;
+    ctx.beginPath();
+    ctx.arc(ballStartX, 560, ball.radius, 0, Math.PI * 2);
+    ctx.fill();
+    // Highlight
+    ctx.fillStyle = COL.ballHi;
+    ctx.beginPath();
+    ctx.arc(ballStartX - 3, 557, 4, 0, Math.PI * 2);
+    ctx.fill();
+    // Finger holes
+    ctx.fillStyle = '#0a0a1a';
+    ctx.fillRect(ballStartX - 4, 554, 3, 3);
+    ctx.fillRect(ballStartX + 1, 554, 3, 3);
+    ctx.fillRect(ballStartX - 1, 558, 3, 3);
+  }
+
+  if (ball.active) {
+    ctx.fillStyle = COL.ball;
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = COL.ballHi;
+    ctx.beginPath();
+    ctx.arc(ball.x - 3, ball.y - 3, 4, 0, Math.PI * 2);
+    ctx.fill();
+    // Finger holes
+    ctx.fillStyle = '#0a0a1a';
+    ctx.fillRect(ball.x - 4, ball.y - 6, 3, 3);
+    ctx.fillRect(ball.x + 1, ball.y - 6, 3, 3);
+    ctx.fillRect(ball.x - 1, ball.y - 2, 3, 3);
+  }
+}
+
+function drawAimGuide() {
+  if (state !== STATE.AIMING) return;
+  const dx = mouseX - ballStartX;
+  ctx.strokeStyle = COL.arrow;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(ballStartX, 555);
+  ctx.lineTo(ballStartX + dx * 1.5, 200);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawPowerMeter() {
+  if (state !== STATE.POWER) return;
+  const meterX = LANE_RIGHT + 30;
+  const meterY = 200;
+  const meterH = 300;
+  const meterW = 20;
+
+  // Background
+  ctx.fillStyle = '#222';
+  ctx.fillRect(meterX, meterY, meterW, meterH);
+
+  // Power fill
+  const fillH = power * meterH;
+  const r = Math.floor(255 * power);
+  const g = Math.floor(255 * (1 - power));
+  ctx.fillStyle = `rgb(${r},${g},0)`;
+  ctx.fillRect(meterX, meterY + meterH - fillH, meterW, fillH);
+
+  // Border
+  ctx.strokeStyle = COL.uiText;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(meterX, meterY, meterW, meterH);
+
+  // Label
+  ctx.fillStyle = COL.uiText;
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('POWER', meterX + meterW / 2, meterY - 8);
+}
+
+function drawScoreboard() {
+  const sbY = 590;
+  const sbH = 50;
+  const frameW = 44;
+  const startX = (W - frameW * 10) / 2;
+
+  // Background
+  ctx.fillStyle = COL.score;
+  ctx.fillRect(startX - 4, sbY - 2, frameW * 10 + 8, sbH + 4);
+
+  ctx.font = '8px monospace';
+  ctx.textAlign = 'center';
+
+  for (let i = 0; i < 10; i++) {
+    const fx = startX + i * frameW;
+    const f = frames[i];
+
+    // Frame border
+    ctx.strokeStyle = '#445';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(fx, sbY, frameW, sbH);
+
+    // Frame number
+    ctx.fillStyle = '#667';
+    ctx.fillText(i + 1, fx + frameW / 2, sbY + 9);
+
+    // Rolls
+    if (f.rolls.length > 0) {
+      const r0 = f.rolls[0];
+      let txt0 = r0 === 10 ? 'X' : (r0 === 0 ? '-' : r0.toString());
+      ctx.fillStyle = r0 === 10 ? COL.strike : COL.uiText;
+      ctx.fillText(txt0, fx + 12, sbY + 22);
+
+      if (f.rolls.length > 1) {
+        const r1 = f.rolls[1];
+        let txt1;
+        if (i === 9 && r0 === 10) {
+          txt1 = r1 === 10 ? 'X' : (r1 === 0 ? '-' : r1.toString());
+        } else {
+          txt1 = (r0 + r1 === 10) ? '/' : (r1 === 0 ? '-' : r1.toString());
+        }
+        ctx.fillStyle = (r0 + r1 === 10 && r0 !== 10) ? COL.spare : COL.uiText;
+        ctx.fillText(txt1, fx + 26, sbY + 22);
+      }
+
+      if (i === 9 && f.rolls.length > 2) {
+        const r2 = f.rolls[2];
+        let txt2 = r2 === 10 ? 'X' : (r2 === 0 ? '-' : r2.toString());
+        ctx.fillStyle = COL.uiText;
+        ctx.fillText(txt2, fx + 38, sbY + 22);
+      }
+    }
+
+    // Score
+    if (f.score !== null) {
+      ctx.fillStyle = COL.uiText;
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(f.score, fx + frameW / 2, sbY + 40);
+      ctx.font = '8px monospace';
+    }
+  }
+}
+
+function drawMessage() {
+  if (messageTimer <= 0) return;
+
+  const shake = messageTimer > 60 ? Math.sin(frame * 0.5) * 3 : 0;
+  ctx.save();
+  ctx.translate(shake, 0);
+
+  ctx.fillStyle = message.includes('STRIKE') ? COL.strike :
+                  message.includes('SPARE') ? COL.spare :
+                  message.includes('GUTTER') ? COL.foul : COL.uiText;
+  ctx.font = 'bold 28px monospace';
+  ctx.textAlign = 'center';
+
+  // Shadow
+  ctx.fillStyle = '#000';
+  ctx.fillText(message, W/2 + 2, 320 + 2);
+  // Text
+  ctx.fillStyle = message.includes('STRIKE') ? COL.strike :
+                  message.includes('SPARE') ? COL.spare :
+                  message.includes('GUTTER') ? COL.foul : COL.uiText;
+  ctx.fillText(message, W/2, 320);
+
+  ctx.restore();
+}
+
+function drawUI() {
+  ctx.fillStyle = COL.uiText;
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'left';
+
+  if (state === STATE.AIMING) {
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#aaa';
+    ctx.textAlign = 'center';
+    ctx.fillText('Move mouse to aim, click to set', W/2, H - 8);
+  } else if (state === STATE.POWER) {
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#aaa';
+    ctx.textAlign = 'center';
+    ctx.fillText('Click to set power!', W/2, H - 8);
+  } else if (state === STATE.RESULT) {
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#aaa';
+    ctx.textAlign = 'center';
+    ctx.fillText('Click to continue', W/2, H - 8);
+  } else if (state === STATE.GAME_OVER) {
+    ctx.font = '12px monospace';
+    ctx.fillStyle = '#aaa';
+    ctx.textAlign = 'center';
+    ctx.fillText('Click to play again', W/2, H - 8);
+  }
+
+  // Frame indicator
+  ctx.font = 'bold 14px monospace';
+  ctx.fillStyle = COL.ui;
+  ctx.textAlign = 'left';
+  if (currentFrame < 10) {
+    ctx.fillText('Frame ' + (currentFrame + 1) + ' - Ball ' + (currentBall + 1), 10, 20);
+  }
+
+  // Title
+  ctx.font = 'bold 14px monospace';
+  ctx.fillStyle = COL.strike;
+  ctx.textAlign = 'right';
+  ctx.fillText('8-BIT BOWLING', W - 10, 20);
+}
+
+function drawStars() {
+  // Decorative pixel stars in background areas
+  ctx.fillStyle = '#334';
+  const starPositions = [
+    [20, 50], [50, 120], [30, 300], [15, 450],
+    [450, 80], [460, 200], [440, 380], [455, 500],
+    [25, 180], [460, 290],
+  ];
+  for (const [sx, sy] of starPositions) {
+    const twinkle = Math.sin(frame * 0.05 + sx) > 0.5;
+    if (twinkle) {
+      ctx.fillStyle = '#556';
+    } else {
+      ctx.fillStyle = '#334';
+    }
+    ctx.fillRect(sx, sy, 2, 2);
+    ctx.fillRect(sx - 2, sy + 2, 2, 2);
+    ctx.fillRect(sx + 2, sy + 2, 2, 2);
+    ctx.fillRect(sx, sy + 4, 2, 2);
+  }
+}
+
+// ── Game Loop ──
+function update() {
+  frame++;
+
+  if (state === STATE.POWER) {
+    power += powerDir * 0.025;
+    if (power >= 1) { power = 1; powerDir = -1; }
+    if (power <= 0) { power = 0; powerDir = 1; }
+  }
+
+  if (state === STATE.ROLLING) {
+    updateBall();
+    updatePins();
+    
+    // Check if pins have settled (only after ball is gone)
+    if (!ball.active) {
+      const pinsMoving = pins.some(p => {
+        if (p.standing) return false;
+        const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+        return speed > 0.1;
+      });
+      
+      if (!pinsMoving) {
+        settleTimer++;
+        if (settleTimer > 30) { // Wait 30 frames after pins stop moving
+          endRoll();
+          settleTimer = 0;
+        }
+      } else {
+        settleTimer = 0;
+      }
+    }
+  }
+
+  if (messageTimer > 0) messageTimer--;
+}
+
+function draw() {
+  drawLane();
+  drawStars();
+
+  // Draw pins
+  for (const pin of pins) {
+    drawPin(pin);
+  }
+
+  drawAimGuide();
+  drawBall();
+  drawPowerMeter();
+  drawScoreboard();
+  drawMessage();
+  drawUI();
+}
+
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
